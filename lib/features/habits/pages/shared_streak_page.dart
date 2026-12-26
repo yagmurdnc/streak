@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:streak/services/shared_streak_service.dart';
+import 'package:streak/features/habits/pages/habit_form_page.dart';
 
 class SharedStreakPage extends StatefulWidget {
   const SharedStreakPage({super.key});
@@ -37,19 +38,34 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
 
   Future<void> _createRoom() async {
     final name = _nameController.text.trim();
-    final title = _titleController.text.trim();
-    if (name.isEmpty || title.isEmpty) {
-      setState(() => _error = 'İsmini ve ortak alışkanlık başlığını yaz.');
+    if (name.isEmpty) {
+      setState(() => _error = 'Önce ismini yaz.');
       return;
     }
+
+    Map<String, dynamic>? picked;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HabitFormPage(
+          onSharedSubmit: (data) => picked = data,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       final code = await SharedStreakService.createRoom(
-        title: title,
+        title: picked!['title'] as String,
         myName: name,
+        emoji: _selectedEmoji,
+        colorValue: picked!['colorValue'] as int,
+        daysPerWeek: picked!['daysPerWeek'] as int,
+        scheduleWeekdays: List<int>.from(picked!['scheduleWeekdays'] as List),
+        interval: picked!['interval'] as String,
       );
       if (!mounted) return;
       setState(() {
@@ -68,7 +84,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
     final name = _nameController.text.trim();
     final code = _codeController.text.trim().toUpperCase();
     if (name.isEmpty || code.length < 4) {
-      setState(() => _error = 'İsmini ve geçerli bir davet kodunu yaz.');
+      setState(() => _error = 'Ä°smini ve geÃ§erli bir davet kodunu yaz.');
       return;
     }
     setState(() {
@@ -79,7 +95,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
       final ok = await SharedStreakService.joinRoom(code: code, myName: name);
       if (!mounted) return;
       if (!ok) {
-        setState(() => _error = 'Bu koda ait bir ortak seri bulunamadı.');
+        setState(() => _error = 'Bu koda ait bir ortak seri bulunamadÄ±.');
       } else {
         setState(() {
           _roomCode = code;
@@ -88,7 +104,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Odaya katılınamadı: $e');
+      setState(() => _error = 'Odaya katÄ±lÄ±namadÄ±: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -131,7 +147,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
         actions: [
           if (_roomCode != null)
             IconButton(
-              tooltip: 'Odadan çık',
+              tooltip: 'Odadan Ã§Ä±k',
               icon: const Icon(Icons.logout_rounded),
               onPressed: _leave,
             ),
@@ -162,21 +178,21 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Yeni Ortak Seri Başlat',
+                  'Yeni Ortak Seri BaÅŸlat',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _titleController,
                   decoration: const InputDecoration(
-                    labelText: 'Alışkanlık (ör: Her gün su iç)',
+                    labelText: 'AlÄ±ÅŸkanlÄ±k (Ã¶r: Her gÃ¼n su iÃ§)',
                     border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(
                   onPressed: _busy ? null : _createRoom,
-                  child: const Text('Oda Oluştur & Kod Al'),
+                  child: const Text('Oda OluÅŸtur & Kod Al'),
                 ),
               ],
             ),
@@ -190,7 +206,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Davet Koduyla Katıl',
+                  'Davet Koduyla KatÄ±l',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 12),
@@ -205,7 +221,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: _busy ? null : _joinRoom,
-                  child: const Text('Odaya Katıl'),
+                  child: const Text('Odaya KatÄ±l'),
                 ),
               ],
             ),
@@ -239,11 +255,11 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('Oda bulunamadı veya silindi.'),
+                  const Text('Oda bulunamadÄ± veya silindi.'),
                   const SizedBox(height: 12),
                   FilledButton(
                     onPressed: _leave,
-                    child: const Text('Geri dön'),
+                    child: const Text('Geri dÃ¶n'),
                   ),
                 ],
               ),
@@ -278,13 +294,13 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                             fontWeight: FontWeight.bold,
                           ),
                     ),
-                    const Text('Ortak Gün Serisi'),
+                    const Text('Ortak GÃ¼n Serisi'),
                     const SizedBox(height: 16),
                     InkWell(
                       onTap: () {
                         Clipboard.setData(ClipboardData(text: data.code));
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Davet kodu kopyalandı')),
+                          const SnackBar(content: Text('Davet kodu kopyalandÄ±')),
                         );
                       },
                       child: Chip(
@@ -309,7 +325,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
             FilledButton.icon(
               onPressed: (myDone || _busy) ? null : _markDone,
               icon: Icon(myDone ? Icons.check_circle : Icons.local_fire_department),
-              label: Text(myDone ? 'Bugün Tamamlandı' : 'Bugünü Tamamla'),
+              label: Text(myDone ? 'BugÃ¼n TamamlandÄ±' : 'BugÃ¼nÃ¼ Tamamla'),
             ),
           ],
         );
@@ -333,7 +349,7 @@ class _StatusTile extends StatelessWidget {
           color: done ? Colors.green : Colors.orange,
         ),
         title: Text(name),
-        subtitle: Text(done ? 'Bugün yaptı' : 'Bugün henüz yapmadı'),
+        subtitle: Text(done ? 'BugÃ¼n yaptÄ±' : 'BugÃ¼n henÃ¼z yapmadÄ±'),
       ),
     );
   }

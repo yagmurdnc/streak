@@ -52,10 +52,16 @@ import 'package:streak/services/notification_service.dart';
 import 'package:streak/services/reminder_sounds.dart';
 
 class HabitFormPage extends StatefulWidget {
-  const HabitFormPage({super.key, this.habit, this.template});
+  const HabitFormPage({
+    super.key,
+    this.habit,
+    this.template,
+    this.onSharedSubmit,
+  });
 
   final Habit? habit;
   final Habit? template;
+  final void Function(Map<String, dynamic> data)? onSharedSubmit;
 
   bool get isEditing => habit != null;
 
@@ -429,6 +435,23 @@ class _HabitFormPageState extends State<HabitFormPage> with ShortcutHost {
         ? _substeps.where((s) => s.title.trim().isNotEmpty).toList()
         : <Substep>[];
 
+    if (widget.onSharedSubmit != null) {
+      widget.onSharedSubmit!({
+        'title': name,
+        'icon': _icon,
+        'colorValue': _color.toARGB32(),
+        'interval': interval.name,
+        'daysPerWeek': interval == HabitInterval.weekdays && _scheduleWeekdays.isNotEmpty
+            ? _scheduleWeekdays.length
+            : (interval == HabitInterval.weekly ? frequency.clamp(1, 7) : 7),
+        'scheduleWeekdays': interval == HabitInterval.weekdays
+            ? List<int>.from(_scheduleWeekdays)
+            : <int>[],
+      });
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    
     if (widget.isEditing) {
       await controller.update(
         widget.habit!.copyWith(
