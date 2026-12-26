@@ -1,4 +1,3 @@
-@'
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,8 @@ class SharedStreakData {
   final String emoji;
   final int colorValue;
   final int daysPerWeek;
+  final List<int> scheduleWeekdays;
+  final String interval;
   final String creatorName;
   final String? partnerName;
   final int streakCount;
@@ -27,6 +28,8 @@ class SharedStreakData {
     required this.emoji,
     required this.colorValue,
     required this.daysPerWeek,
+    required this.scheduleWeekdays,
+    required this.interval,
     required this.creatorName,
     this.partnerName,
     required this.streakCount,
@@ -51,12 +54,15 @@ class SharedStreakData {
   factory SharedStreakData.fromMap(String code, Map<String, dynamic> map) {
     final cDays = (map['creatorWeekDays'] as List?)?.cast<String>() ?? [];
     final pDays = (map['partnerWeekDays'] as List?)?.cast<String>() ?? [];
+    final wDays = (map['scheduleWeekdays'] as List?)?.cast<int>() ?? const [];
     return SharedStreakData(
       code: code,
       title: (map['title'] ?? 'Ortak Seri') as String,
       emoji: (map['emoji'] ?? '🔥') as String,
       colorValue: (map['colorValue'] ?? 0xFFE91E63) as int,
       daysPerWeek: (map['daysPerWeek'] ?? 7) as int,
+      scheduleWeekdays: wDays,
+      interval: (map['interval'] ?? 'daily') as String,
       creatorName: (map['creatorName'] ?? 'Ben') as String,
       partnerName: map['partnerName'] as String?,
       streakCount: (map['streakCount'] ?? 0) as int,
@@ -85,7 +91,6 @@ class SharedStreakService {
     return todayKey(d);
   }
 
-  /// Pazartesi bazlı hafta anahtarı (ör: 2026-12-21)
   static String currentWeekKey([DateTime? date]) {
     final d = date ?? DateTime.now();
     final monday = d.subtract(Duration(days: d.weekday - 1));
@@ -128,7 +133,9 @@ class SharedStreakService {
     required String myName,
     String emoji = '🔥',
     int colorValue = 0xFFE91E63,
-    int daysPerWeek = 3,
+    int daysPerWeek = 7,
+    List<int> scheduleWeekdays = const [],
+    String interval = 'daily',
   }) async {
     final code = _generateCode();
     final cleanName = myName.trim();
@@ -137,6 +144,8 @@ class SharedStreakService {
       'emoji': emoji,
       'colorValue': colorValue,
       'daysPerWeek': daysPerWeek.clamp(1, 7),
+      'scheduleWeekdays': scheduleWeekdays,
+      'interval': interval,
       'creatorName': cleanName,
       'partnerName': null,
       'streakCount': 0,
@@ -201,14 +210,9 @@ class SharedStreakService {
       }
 
       if (daysPerWeek < 7) {
-        // Esnek haftalık hedef: ikisi de bu hafta hedef gün sayısına ulaştıysa seri artar
-        final alreadyCounted = (asCreator
-                ? (savedWeek == thisWeek &&
-                    ((data['creatorWeekDays'] as List?)?.length ?? 0) >= daysPerWeek &&
-                    ((data['partnerWeekDays'] as List?)?.length ?? 0) >= daysPerWeek)
-                : (savedWeek == thisWeek &&
-                    ((data['creatorWeekDays'] as List?)?.length ?? 0) >= daysPerWeek &&
-                    ((data['partnerWeekDays'] as List?)?.length ?? 0) >= daysPerWeek));
+        final alreadyCounted = savedWeek == thisWeek &&
+            ((data['creatorWeekDays'] as List?)?.length ?? 0) >= daysPerWeek &&
+            ((data['partnerWeekDays'] as List?)?.length ?? 0) >= daysPerWeek;
 
         if (!alreadyCounted &&
             cDays.length >= daysPerWeek &&
@@ -216,7 +220,6 @@ class SharedStreakService {
           currentStreak += 1;
         }
       } else {
-        // Her gün hedefi
         final creatorDay = asCreator ? today : data['creatorLastDay'] as String?;
         final partnerDay = asCreator ? data['partnerLastDay'] as String? : today;
         final wasAlreadyDoneToday =
@@ -225,9 +228,9 @@ class SharedStreakService {
         if (!wasAlreadyDoneToday && creatorDay == today && partnerDay == today) {
           final prevCreator = data['creatorLastDay'] as String?;
           final prevPartner = data['partnerLastDay'] as String?;
-          final continued = (prevCreator == yesterday ||
+          final continued = prevCreator == yesterday ||
               prevPartner == yesterday ||
-              currentStreak == 0);
+              currentStreak == 0;
           currentStreak = continued ? currentStreak + 1 : 1;
         }
       }
@@ -242,7 +245,6 @@ class SharedStreakService {
     });
   }
 
-  /// Karşı tarafa dürtme (nudge) gönderir. 5 dk içinde spam yapılmasını engeller.
   static Future<bool> sendNudge({
     required String code,
     required bool asCreator,
@@ -254,7 +256,7 @@ class SharedStreakService {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final lastMs = snap.data()?['lastNudgeMs'] as int?;
     if (lastMs != null && nowMs - lastMs < 5 * 60 * 1000) {
-      return false; // 5 dakika bekleme süresi
+      return false;
     }
 
     await ref.update({
