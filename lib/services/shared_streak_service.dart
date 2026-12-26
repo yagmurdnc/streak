@@ -1,340 +1,161 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:streak/services/shared_streak_service.dart';
+import 'dart:math';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+import 'package:streak/core/database/local_store.dart';
 
-class SharedStreakPage extends StatefulWidget {
-  const SharedStreakPage({super.key});
+class SharedStreakData {
+  final String code;
+  final String title;
+  final String creatorName;
+  final String? partnerName;
+  final int streakCount;
+  final String? creatorLastDay;
+  final String? partnerLastDay;
 
-  @override
-  State<SharedStreakPage> createState() => _SharedStreakPageState();
+  SharedStreakData({
+    required this.code,
+    required this.title,
+    required this.creatorName,
+    this.partnerName,
+    required this.streakCount,
+    this.creatorLastDay,
+    this.partnerLastDay,
+  });
+
+  factory SharedStreakData.fromMap(String code, Map<String, dynamic> map) {
+    return SharedStreakData(
+      code: code,
+      title: (map['title'] ?? 'Ortak Seri') as String,
+      creatorName: (map['creatorName'] ?? 'Ben') as String,
+      partnerName: map['partnerName'] as String?,
+      streakCount: (map['streakCount'] ?? 0) as int,
+      creatorLastDay: map['creatorLastDay'] as String?,
+      partnerLastDay: map['partnerLastDay'] as String?,
+    );
+  }
 }
 
-class _SharedStreakPageState extends State<SharedStreakPage> {
-  final _nameController = TextEditingController();
-  final _titleController = TextEditingController();
-  final _codeController = TextEditingController();
+class SharedStreakService {
+  static final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static const _collection = 'shared_streaks';
 
-  String? _roomCode;
-  bool _isCreator = false;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _roomCode = SharedStreakService.savedCode;
-    _isCreator = SharedStreakService.isCreator;
-    _nameController.text = SharedStreakService.savedName;
+  static String todayKey([DateTime? date]) {
+    final d = date ?? DateTime.now();
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _titleController.dispose();
-    _codeController.dispose();
-    super.dispose();
+  static String yesterdayKey() {
+    final d = DateTime.now().subtract(const Duration(days: 1));
+    return todayKey(d);
   }
 
-  Future<void> _createRoom() async {
-    final name = _nameController.text.trim();
-    final title = _titleController.text.trim();
-    if (name.isEmpty || title.isEmpty) {
-      setState(() => _error = 'İsmini ve ortak alışkanlık başlığını yaz.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
+  static String _generateCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rand = Random.secure();
+    return List.generate(6, (_) => chars[rand.nextInt(chars.length)]).join();
+  }
+
+  static String? get savedCode {
+    final code = LocalStore.setting('sharedStreakCode', '');
+    return code.isNotEmpty ? code : null;
+  }
+
+  static bool get isCreator =>
+      LocalStore.setting('sharedStreakRole', '') == 'creator';
+
+  static String get savedName => LocalStore.setting('sharedStreakName', '');
+
+  static Future<void> _saveSession({
+    required String code,
+    required String role,
+    required String name,
+  }) async {
+    await LocalStore.writeSetting('sharedStreakCode', code);
+    await LocalStore.writeSetting('sharedStreakRole', role);
+    await LocalStore.writeSetting('sharedStreakName', name);
+  }
+
+  static Future<void> leaveRoom() async {
+    await LocalStore.writeSetting('sharedStreakCode', '');
+    await LocalStore.writeSetting('sharedStreakRole', '');
+  }
+
+  static Future<String> createRoom({
+    required String title,
+    required String myName,
+  }) async {
+    final code = _generateCode();
+    final cleanName = myName.trim();
+    await _db.collection(_collection).doc(code).set({
+      'title': title.trim(),
+      'creatorName': cleanName,
+      'partnerName': null,
+      'streakCount': 0,
+      'creatorLastDay': null,
+      'partnerLastDay': null,
+      'createdAt': FieldValue.serverTimestamp(),
     });
-    try {
-      final code = await SharedStreakService.createRoom(
-        title: title,
-        myName: name,
-      );
-      if (!mounted) return;
-      setState(() {
-        _roomCode = code;
-        _isCreator = true;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = 'Oda oluşturulamadı: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await _saveSession(code: code, role: 'creator', name: cleanName);
+    return code;
   }
 
-  Future<void> _joinRoom() async {
-    final name = _nameController.text.trim();
-    final code = _codeController.text.trim().toUpperCase();
-    if (name.isEmpty || code.length < 4) {
-      setState(() => _error = 'İsmini ve geçerli bir davet kodunu yaz.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final ok = await SharedStreakService.joinRoom(code: code, myName: name);
-      if (!mounted) return;
-      if (!ok) {
-        setState(() => _error = 'Bu koda ait bir ortak seri bulunamadı.');
-      } else {
-        setState(() {
-          _roomCode = code;
-          _isCreator = false;
-        });
+  static Future<bool> joinRoom({
+    required String code,
+    required String myName,
+  }) async {
+    final cleanCode = code.trim().toUpperCase();
+    final cleanName = myName.trim();
+    final ref = _db.collection(_collection).doc(cleanCode);
+    final snap = await ref.get();
+    if (!snap.exists) return false;
+
+    await ref.update({'partnerName': cleanName});
+    await _saveSession(code: cleanCode, role: 'partner', name: cleanName);
+    return true;
+  }
+
+  static Future<void> markTodayDone({
+    required String code,
+    required bool asCreator,
+  }) async {
+    final ref = _db.collection(_collection).doc(code);
+    final today = todayKey();
+    final yesterday = yesterdayKey();
+
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final data = snap.data()!;
+
+      final creatorDay = asCreator ? today : data['creatorLastDay'] as String?;
+      final partnerDay = asCreator ? data['partnerLastDay'] as String? : today;
+      int currentStreak = (data['streakCount'] ?? 0) as int;
+
+      final wasAlreadyDoneToday =
+          (asCreator ? data['creatorLastDay'] : data['partnerLastDay']) == today;
+
+      if (!wasAlreadyDoneToday && creatorDay == today && partnerDay == today) {
+        final prevCreator = data['creatorLastDay'] as String?;
+        final prevPartner = data['partnerLastDay'] as String?;
+        final continued = (prevCreator == yesterday ||
+            prevPartner == yesterday ||
+            currentStreak == 0);
+        currentStreak = continued ? currentStreak + 1 : 1;
       }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = 'Odaya katılınamadı: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
-  Future<void> _markDone() async {
-    if (_roomCode == null) return;
-    setState(() => _busy = true);
-    try {
-      await SharedStreakService.markTodayDone(
-        code: _roomCode!,
-        asCreator: _isCreator,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Kaydedilemedi: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _leave() async {
-    await SharedStreakService.leaveRoom();
-    if (!mounted) return;
-    setState(() {
-      _roomCode = null;
-      _isCreator = false;
-      _error = null;
+      tx.update(ref, {
+        asCreator ? 'creatorLastDay' : 'partnerLastDay': today,
+        'streakCount': currentStreak,
+      });
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Ortak Streak'),
-        actions: [
-          if (_roomCode != null)
-            IconButton(
-              tooltip: 'Odadan çık',
-              icon: const Icon(Icons.logout_rounded),
-              onPressed: _leave,
-            ),
-        ],
-      ),
-      body: _roomCode == null
-          ? _buildSetup(scheme)
-          : _buildLiveRoom(_roomCode!, scheme),
-    );
-  }
-
-  Widget _buildSetup(ColorScheme scheme) {
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        TextField(
-          controller: _nameController,
-          decoration: const InputDecoration(
-            labelText: 'Senin ismin',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Yeni Ortak Seri Başlat',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Alışkanlık (ör: Her gün su iç)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: _busy ? null : _createRoom,
-                  child: const Text('Oda Oluştur & Kod Al'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Davet Koduyla Katıl',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _codeController,
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(
-                    labelText: '6 haneli kod',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: _busy ? null : _joinRoom,
-                  child: const Text('Odaya Katıl'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 16),
-          Text(
-            _error!,
-            style: TextStyle(color: scheme.error),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildLiveRoom(String code, ColorScheme scheme) {
-    final today = SharedStreakService.todayKey();
-    return StreamBuilder<SharedStreakData?>(
-      stream: SharedStreakService.watchRoom(code),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final data = snapshot.data;
-        if (data == null) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Oda bulunamadı veya silindi.'),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: _leave,
-                    child: const Text('Geri dön'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        final myDone = (_isCreator ? data.creatorLastDay : data.partnerLastDay) == today;
-        final otherDone = (_isCreator ? data.partnerLastDay : data.creatorLastDay) == today;
-        final otherName = _isCreator
-            ? (data.partnerName ?? 'Partner bekleniyor...')
-            : data.creatorName;
-
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Text(
-                      data.title,
-                      style: Theme.of(context).textTheme.headlineSmall,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '${data.streakCount}',
-                      style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                    const Text('Ortak Gün Serisi'),
-                    const SizedBox(height: 16),
-                    InkWell(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: data.code));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Davet kodu kopyalandı')),
-                        );
-                      },
-                      child: Chip(
-                        avatar: const Icon(Icons.copy_rounded, size: 18),
-                        label: Text('Kod: ${data.code}'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _StatusTile(
-              name: _isCreator ? '${data.creatorName} (Sen)' : '${data.partnerName ?? 'Sen'} (Sen)',
-              done: myDone,
-            ),
-            _StatusTile(
-              name: otherName,
-              done: otherDone,
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: (myDone || _busy) ? null : _markDone,
-              icon: Icon(myDone ? Icons.check_circle : Icons.local_fire_department),
-              label: Text(myDone ? 'Bugün Tamamlandı' : 'Bugünü Tamamla'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _StatusTile extends StatelessWidget {
-  final String name;
-  final bool done;
-
-  const _StatusTile({required this.name, required this.done});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        leading: Icon(
-          done ? Icons.check_circle_rounded : Icons.hourglass_bottom_rounded,
-          color: done ? Colors.green : Colors.orange,
-        ),
-        title: Text(name),
-        subtitle: Text(done ? 'Bugün yaptı' : 'Bugün henüz yapmadı'),
-      ),
-    );
+  static Stream<SharedStreakData?> watchRoom(String code) {
+    return _db.collection(_collection).doc(code).snapshots().map((snap) {
+      if (!snap.exists || snap.data() == null) return null;
+      return SharedStreakData.fromMap(snap.id, snap.data()!);
+    }).handleError((e) {
+      debugPrint('SharedStreak watch error: $e');
+    });
   }
 }
