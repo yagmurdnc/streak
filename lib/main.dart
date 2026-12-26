@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:firebase_core/firebase_core.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -105,6 +107,15 @@ Future<void> _startup() async {
 
   await initializeDateFormatting();
   await LocalStore.init();
+
+if (isMobile) {
+    try {
+      await Firebase.initializeApp();
+    } catch (e) {
+      debugPrint('Firebase init skipped/failed: $e');
+    }
+  }
+
   await AppFont.use(
     LocalStore.setting('systemFont', false),
     LocalStore.setting('customFont', ''),

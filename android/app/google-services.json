@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "834676064324",
+    "project_id": "streak-7966e",
+    "storage_bucket": "streak-7966e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:834676064324:android:c1e7649e9245768e25bc11",
+        "android_client_info": {
+          "package_name": "com.streak.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAivfITtTYA2_bT46lE4ZzWAA1PsIs1EaQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

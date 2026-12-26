@@ -3,6 +3,7 @@ import java.io.FileInputStream
 import com.android.build.gradle.internal.api.ApkVariantOutputImpl
 
 plugins {
+    id("com.google.gms.google-services")
     id("com.android.application")
     id("kotlin-android")
     id("org.jetbrains.kotlin.plugin.compose")

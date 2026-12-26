@@ -31,6 +31,7 @@ import 'package:streak/features/habits/pages/day_timeline_page.dart';
 import 'package:streak/features/habits/pages/habit_details_page.dart';
 import 'package:streak/features/habits/pages/habit_form_page.dart';
 import 'package:streak/features/habits/pages/note_editor_page.dart';
+import 'package:streak/features/habits/pages/shared_streak_page.dart';
 import 'package:streak/features/focus/widgets/focus_pill.dart';
 import 'package:streak/features/habits/state/categories_controller.dart';
 import 'package:streak/features/habits/widgets/category_editor_sheet.dart';
@@ -418,6 +419,11 @@ class _HomePageState extends State<HomePage> with ShortcutHost {
           label: context.l10n.todos,
           onTap: () => AppNavigator.push(const TodosPage()),
         ),
+      'shared_streak': (
+        icon: LucideIcons.users,
+        label: 'Ortak Streak',
+        onTap: () => AppNavigator.push(const SharedStreakPage()),
+      ),
       'stats': (
         icon: LucideIcons.chartColumn,
         label: context.l10n.stats,
@@ -524,6 +530,12 @@ class _HomePageState extends State<HomePage> with ShortcutHost {
               ]
             : classic && !_reordering
             ? [
+                GlassIconButton(
+                  icon: LucideIcons.users,
+                  tooltip: 'Ortak Streak',
+                  onTap: () => AppNavigator.push(const SharedStreakPage()),
+                ),
+                const SizedBox(width: 8),
                 if (settings.notesEnabled) ...[
                   GlassIconButton(
                     icon: LucideIcons.notebookPen,
@@ -583,6 +595,13 @@ class _HomePageState extends State<HomePage> with ShortcutHost {
               icon: const Icon(LucideIcons.calendarClock, size: 22),
               visualDensity: VisualDensity.compact,
               onPressed: () => AppNavigator.push(const DayTimelinePage()),
+            ),
+          if (!_reordering)
+            IconButton(
+              tooltip: 'Ortak Streak',
+              icon: const Icon(LucideIcons.users, size: 21),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => AppNavigator.push(const SharedStreakPage()),
             ),
           if (!_reordering && settings.notesEnabled)
             IconButton(
