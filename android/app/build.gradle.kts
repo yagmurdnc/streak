@@ -3,13 +3,12 @@ import java.io.FileInputStream
 import com.android.build.gradle.internal.api.ApkVariantOutputImpl
 
 plugins {
-    id("com.google.gms.google-services")
     id("com.android.application")
     id("kotlin-android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("dev.flutter.flutter-gradle-plugin")
+    id("com.google.gms.google-services")
 }
-
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
