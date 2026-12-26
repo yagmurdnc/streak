@@ -44,6 +44,7 @@ import 'package:streak/features/settings/settings_actions.dart';
 import 'package:streak/features/settings/state/settings_controller.dart';
 import 'package:streak/services/desktop_window.dart';
 import 'package:streak/services/notification_service.dart';
+import 'package:streak/services/shared_streak_service.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 class FocusPage extends StatefulWidget implements FullWidthPage {
@@ -299,6 +300,16 @@ class _FocusPageState extends State<FocusPage> with ShortcutHost {
     if (!mounted) return;
     await creditFocusTodo(context.read<TodosController>(), todoId, session);
     if (!mounted) return;
+
+    if (session != null && habitId.startsWith('shared:')) {
+      final roomCode = habitId.substring('shared:'.length);
+      await SharedStreakService.addFocusSeconds(
+        code: roomCode,
+        asCreator: SharedStreakService.isCreator,
+        seconds: session.seconds,
+      );
+      if (!mounted) return;
+    }
 
     final target = habitId.isEmpty ? null : habits.byId(habitId);
     final today = AppClock.now();

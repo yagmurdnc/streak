@@ -24,6 +24,11 @@ class SharedStreakData {
   final String monthKey;
   final List<String> creatorOffDays;
   final List<String> partnerOffDays;
+  final String focusDayKey;
+  final int creatorFocusSecondsToday;
+  final int partnerFocusSecondsToday;
+  final int creatorFocusSecondsTotal;
+  final int partnerFocusSecondsTotal;
   final int? lastNudgeMs;
   final String? lastNudgeBy;
 
@@ -50,6 +55,11 @@ class SharedStreakData {
     required this.monthKey,
     required this.creatorOffDays,
     required this.partnerOffDays,
+    required this.focusDayKey,
+    required this.creatorFocusSecondsToday,
+    required this.partnerFocusSecondsToday,
+    required this.creatorFocusSecondsTotal,
+    required this.partnerFocusSecondsTotal,
     this.lastNudgeMs,
     this.lastNudgeBy,
   });
@@ -77,6 +87,9 @@ class SharedStreakData {
 
   int creatorCountThisWeek(String currentWeek) =>
       weekKey == currentWeek ? creatorWeekDays.length : 0;
+
+  int creatorTodaySec(String today) => focusDayKey == today ? creatorFocusSecondsToday : 0;
+  int partnerTodaySec(String today) => focusDayKey == today ? partnerFocusSecondsToday : 0;
 
   int partnerCountThisWeek(String currentWeek) =>
       weekKey == currentWeek ? partnerWeekDays.length : 0;
@@ -108,6 +121,11 @@ class SharedStreakData {
       monthKey: (map['monthKey'] ?? '') as String,
       creatorOffDays: cOff,
       partnerOffDays: pOff,
+      focusDayKey: (map['focusDayKey'] ?? '') as String,
+      creatorFocusSecondsToday: (map['creatorFocusSecondsToday'] ?? 0) as int,
+      partnerFocusSecondsToday: (map['partnerFocusSecondsToday'] ?? 0) as int,
+      creatorFocusSecondsTotal: (map['creatorFocusSecondsTotal'] ?? 0) as int,
+      partnerFocusSecondsTotal: (map['partnerFocusSecondsTotal'] ?? 0) as int,
       lastNudgeMs: map['lastNudgeMs'] as int?,
       lastNudgeBy: map['lastNudgeBy'] as String?,
     );
@@ -203,6 +221,11 @@ class SharedStreakService {
       'monthKey': currentMonthKey(),
       'creatorOffDays': <String>[],
       'partnerOffDays': <String>[],
+      'focusDayKey': todayKey(),
+      'creatorFocusSecondsToday': 0,
+      'partnerFocusSecondsToday': 0,
+      'creatorFocusSecondsTotal': 0,
+      'partnerFocusSecondsTotal': 0,
       'lastNudgeMs': null,
       'lastNudgeBy': null,
       'createdAt': FieldValue.serverTimestamp(),
@@ -361,6 +384,44 @@ class SharedStreakService {
       used = true;
     });
     return used;
+  }
+
+  static Future<void> addFocusSeconds({
+    required String code,
+    required bool asCreator,
+    required int seconds,
+  }) async {
+    if (seconds <= 0) return;
+    final ref = _db.collection(_collection).doc(code);
+    final today = todayKey();
+
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final data = snap.data()!;
+      final savedDay = (data['focusDayKey'] ?? '') as String;
+
+      int cToday = savedDay == today ? ((data['creatorFocusSecondsToday'] ?? 0) as int) : 0;
+      int pToday = savedDay == today ? ((data['partnerFocusSecondsToday'] ?? 0) as int) : 0;
+      int cTotal = (data['creatorFocusSecondsTotal'] ?? 0) as int;
+      int pTotal = (data['partnerFocusSecondsTotal'] ?? 0) as int;
+
+      if (asCreator) {
+        cToday += seconds;
+        cTotal += seconds;
+      } else {
+        pToday += seconds;
+        pTotal += seconds;
+      }
+
+      tx.update(ref, {
+        'focusDayKey': today,
+        'creatorFocusSecondsToday': cToday,
+        'partnerFocusSecondsToday': pToday,
+        'creatorFocusSecondsTotal': cTotal,
+        'partnerFocusSecondsTotal': pTotal,
+      });
+    });
   }
 
   static Future<bool> sendNudge({

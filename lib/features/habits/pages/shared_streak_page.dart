@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:streak/services/shared_streak_service.dart';
+import 'package:streak/services/notification_service.dart';
 import 'package:streak/features/habits/pages/habit_form_page.dart';
 
 class SharedStreakPage extends StatefulWidget {
@@ -339,6 +340,14 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
     );
   }
 
+  String _fmtDuration(int seconds) {
+    final mins = seconds ~/ 60;
+    if (mins < 60) return '$mins dk';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return m == 0 ? '$h sa' : '$h sa $m dk';
+  }
+
   Widget _buildLiveRoom(String code, ColorScheme scheme) {
     final today = SharedStreakService.todayKey();
     final thisMonth = SharedStreakService.currentMonthKey();
@@ -383,6 +392,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                 : (data.partnerName ?? 'Partnerin');
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
+              NotificationService().showFocusEnd(title: data.title, body: '👋 $sender seni dürttü! Ortak seriyi unutma.');
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text('👋 $sender seni dürttü! Ortak seriyi unutma.'),
@@ -403,6 +413,10 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
         final otherOffToday = _isCreator
             ? data.isPartnerOffToday(today, thisMonth)
             : data.isCreatorOffToday(today, thisMonth);
+        final myTodaySec = _isCreator ? data.creatorTodaySec(today) : data.partnerTodaySec(today);
+        final otherTodaySec = _isCreator ? data.partnerTodaySec(today) : data.creatorTodaySec(today);
+        final myTotalSec = _isCreator ? data.creatorFocusSecondsTotal : data.partnerFocusSecondsTotal;
+        final otherTotalSec = _isCreator ? data.partnerFocusSecondsTotal : data.creatorFocusSecondsTotal;
         final myOffLeft = _isCreator
             ? data.creatorOffDaysLeft(thisMonth)
             : data.partnerOffDaysLeft(thisMonth);
@@ -491,6 +505,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
               name: '$myName (Sen)',
               done: myDone,
               offDay: myOffToday,
+              focusText: 'Bugün: ${_fmtDuration(myTodaySec)} · Toplam: ${_fmtDuration(myTotalSec)}',
               onEdit: () => _editNameDialog(
                 title: 'Kendi İsmini Düzenle',
                 initialValue: myName,
@@ -505,6 +520,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
               name: otherName,
               done: otherDone,
               offDay: otherOffToday,
+              focusText: 'Bugün: ${_fmtDuration(otherTodaySec)} · Toplam: ${_fmtDuration(otherTotalSec)}',
               onEdit: data.partnerName == null && _isCreator
                   ? () => _editNameDialog(
                         title: 'Partner İsmi Belirle',
@@ -573,12 +589,14 @@ class _StatusTile extends StatelessWidget {
   final String name;
   final bool done;
   final bool offDay;
+  final String? focusText;
   final VoidCallback? onEdit;
 
   const _StatusTile({
     required this.name,
     required this.done,
     this.offDay = false,
+    this.focusText,
     this.onEdit,
   });
 
@@ -590,9 +608,10 @@ class _StatusTile extends StatelessWidget {
     final color = offDay
         ? Colors.blue
         : (done ? Colors.green : Colors.orange);
-    final subtitle = offDay
+    final baseSub = offDay
         ? 'Bugün Off Day kullandı'
         : (done ? 'Bugün yaptı' : 'Bugün henüz yapmadı');
+    final subtitle = focusText == null ? baseSub : '$baseSub\n$focusText';
 
     return Card(
       child: ListTile(
