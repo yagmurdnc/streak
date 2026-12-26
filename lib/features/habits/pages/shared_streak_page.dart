@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:streak/services/shared_streak_service.dart';
 import 'package:streak/features/habits/pages/habit_form_page.dart';
@@ -75,6 +75,8 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
         daysPerWeek: picked!['daysPerWeek'] as int,
         scheduleWeekdays: List<int>.from(picked!['scheduleWeekdays'] as List),
         interval: picked!['interval'] as String,
+        focusMinutes: (picked!['focusMinutes'] ?? 0) as int,
+        focusBreakMinutes: (picked!['focusBreakMinutes'] ?? 0) as int,
       );
       if (!mounted) return;
       setState(() {
@@ -135,6 +137,69 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _useOffDay() async {
+    if (_roomCode == null) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await SharedStreakService.useOffDayToday(
+        code: _roomCode!,
+        asCreator: _isCreator,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'Off Day kullanıldı, serin korundu!'
+                : 'Bu ayki 4 Off Day hakkın dolmuş.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Off Day kullanılamadı: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editNameDialog({
+    required String title,
+    required String initialValue,
+    required Future<void> Function(String newName) onSave,
+  }) async {
+    final controller = TextEditingController(text: initialValue);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Yeni isim',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('İptal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Kaydet'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result == null || result.isEmpty || !mounted) return;
+    await onSave(result);
   }
 
   Future<void> _sendNudge() async {
@@ -221,7 +286,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Alışkanlık adını, rengini, ikonunu ve günlerini (ör. Pzt-Çar-Cum) uygulamanın kendi formundan seçebilirsin.',
+                  'Alışkanlık adını, rengini, ikonunu, günlerini ve Pomodoro süresini uygulamanın kendi formundan seçebilirsin.',
                 ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
@@ -276,6 +341,7 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
 
   Widget _buildLiveRoom(String code, ColorScheme scheme) {
     final today = SharedStreakService.todayKey();
+    final thisMonth = SharedStreakService.currentMonthKey();
     final todayWeekday = DateTime.now().weekday;
 
     return StreamBuilder<SharedStreakData?>(
@@ -304,7 +370,6 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
           );
         }
 
-        // Karşı taraftan yeni dürtme geldiyse uyarı göster
         final myRole = _isCreator ? 'creator' : 'partner';
         if (data.lastNudgeMs != null &&
             data.lastNudgeBy != null &&
@@ -332,9 +397,21 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
             (_isCreator ? data.creatorLastDay : data.partnerLastDay) == today;
         final otherDone =
             (_isCreator ? data.partnerLastDay : data.creatorLastDay) == today;
+        final myOffToday = _isCreator
+            ? data.isCreatorOffToday(today, thisMonth)
+            : data.isPartnerOffToday(today, thisMonth);
+        final otherOffToday = _isCreator
+            ? data.isPartnerOffToday(today, thisMonth)
+            : data.isCreatorOffToday(today, thisMonth);
+        final myOffLeft = _isCreator
+            ? data.creatorOffDaysLeft(thisMonth)
+            : data.partnerOffDaysLeft(thisMonth);
         final otherName = _isCreator
             ? (data.partnerName ?? 'Partner bekleniyor...')
             : data.creatorName;
+        final myName = _isCreator
+            ? data.creatorName
+            : (data.partnerName ?? 'Sen');
 
         final hasWeekdays = data.scheduleWeekdays.isNotEmpty;
         final isRestDay =
@@ -344,6 +421,12 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
             : (data.daysPerWeek < 7
                 ? 'Haftada ${data.daysPerWeek} gün'
                 : 'Her gün');
+
+        final pomodoroLabel = data.focusMinutes > 0
+            ? (data.focusBreakMinutes > 0
+                ? 'Pomodoro: ${data.focusMinutes} dk odak / ${data.focusBreakMinutes} dk mola'
+                : 'Odak: ${data.focusMinutes} dk')
+            : null;
 
         return ListView(
           padding: const EdgeInsets.all(20),
@@ -379,7 +462,14 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    if (pomodoroLabel != null) ...[
+                      const SizedBox(height: 6),
+                      Chip(
+                        avatar: const Icon(Icons.timer_outlined, size: 16),
+                        label: Text(pomodoroLabel),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
                     InkWell(
                       onTap: () {
                         Clipboard.setData(ClipboardData(text: data.code));
@@ -398,14 +488,46 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
             ),
             const SizedBox(height: 16),
             _StatusTile(
-              name: _isCreator
-                  ? '${data.creatorName} (Sen)'
-                  : '${data.partnerName ?? 'Sen'} (Sen)',
+              name: '$myName (Sen)',
               done: myDone,
+              offDay: myOffToday,
+              onEdit: () => _editNameDialog(
+                title: 'Kendi İsmini Düzenle',
+                initialValue: myName,
+                onSave: (val) => SharedStreakService.updateMyName(
+                  code: data.code,
+                  asCreator: _isCreator,
+                  newName: val,
+                ),
+              ),
             ),
             _StatusTile(
               name: otherName,
               done: otherDone,
+              offDay: otherOffToday,
+              onEdit: data.partnerName == null && _isCreator
+                  ? () => _editNameDialog(
+                        title: 'Partner İsmi Belirle',
+                        initialValue: '',
+                        onSave: (val) => SharedStreakService.updatePartnerName(
+                          code: data.code,
+                          newPartnerName: val,
+                        ),
+                      )
+                  : () => _editNameDialog(
+                        title: 'Partner İsmini Değiştir',
+                        initialValue: otherName,
+                        onSave: (val) => _isCreator
+                            ? SharedStreakService.updatePartnerName(
+                                code: data.code,
+                                newPartnerName: val,
+                              )
+                            : SharedStreakService.updateMyName(
+                                code: data.code,
+                                asCreator: true,
+                                newName: val,
+                              ),
+                      ),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -417,11 +539,21 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
                   ? Icons.check_circle
                   : (isRestDay ? Icons.hotel_rounded : Icons.local_fire_department)),
               label: Text(
-                myDone
-                    ? 'Bugün Tamamlandı'
-                    : (isRestDay ? 'Bugün Dinlenme Günü' : 'Bugünü Tamamla'),
+                myOffToday
+                    ? 'Bugün Off Day Kullanıldı'
+                    : (myDone
+                        ? 'Bugün Tamamlandı'
+                        : (isRestDay ? 'Bugün Dinlenme Günü' : 'Bugünü Tamamla')),
               ),
             ),
+            if (!myDone && !isRestDay) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: (_busy || myOffLeft <= 0) ? null : _useOffDay,
+                icon: const Icon(Icons.beach_access_outlined),
+                label: Text('Off Day Kullan (Kalan hak: $myOffLeft/4)'),
+              ),
+            ],
             if (data.partnerName != null && !otherDone && !isRestDay) ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(
@@ -440,19 +572,40 @@ class _SharedStreakPageState extends State<SharedStreakPage> {
 class _StatusTile extends StatelessWidget {
   final String name;
   final bool done;
+  final bool offDay;
+  final VoidCallback? onEdit;
 
-  const _StatusTile({required this.name, required this.done});
+  const _StatusTile({
+    required this.name,
+    required this.done,
+    this.offDay = false,
+    this.onEdit,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final icon = offDay
+        ? Icons.beach_access_rounded
+        : (done ? Icons.check_circle_rounded : Icons.hourglass_bottom_rounded);
+    final color = offDay
+        ? Colors.blue
+        : (done ? Colors.green : Colors.orange);
+    final subtitle = offDay
+        ? 'Bugün Off Day kullandı'
+        : (done ? 'Bugün yaptı' : 'Bugün henüz yapmadı');
+
     return Card(
       child: ListTile(
-        leading: Icon(
-          done ? Icons.check_circle_rounded : Icons.hourglass_bottom_rounded,
-          color: done ? Colors.green : Colors.orange,
-        ),
+        leading: Icon(icon, color: color),
         title: Text(name),
-        subtitle: Text(done ? 'Bugün yaptı' : 'Bugün henüz yapmadı'),
+        subtitle: Text(subtitle),
+        trailing: onEdit == null
+            ? null
+            : IconButton(
+                tooltip: 'İsmi değiştir',
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                onPressed: onEdit,
+              ),
       ),
     );
   }

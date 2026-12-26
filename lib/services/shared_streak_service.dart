@@ -11,6 +11,8 @@ class SharedStreakData {
   final int daysPerWeek;
   final List<int> scheduleWeekdays;
   final String interval;
+  final int focusMinutes;
+  final int focusBreakMinutes;
   final String creatorName;
   final String? partnerName;
   final int streakCount;
@@ -19,8 +21,13 @@ class SharedStreakData {
   final List<String> creatorWeekDays;
   final List<String> partnerWeekDays;
   final String weekKey;
+  final String monthKey;
+  final List<String> creatorOffDays;
+  final List<String> partnerOffDays;
   final int? lastNudgeMs;
   final String? lastNudgeBy;
+
+  static const int maxOffDaysPerMonth = 4;
 
   SharedStreakData({
     required this.code,
@@ -30,6 +37,8 @@ class SharedStreakData {
     required this.daysPerWeek,
     required this.scheduleWeekdays,
     required this.interval,
+    required this.focusMinutes,
+    required this.focusBreakMinutes,
     required this.creatorName,
     this.partnerName,
     required this.streakCount,
@@ -38,12 +47,33 @@ class SharedStreakData {
     required this.creatorWeekDays,
     required this.partnerWeekDays,
     required this.weekKey,
+    required this.monthKey,
+    required this.creatorOffDays,
+    required this.partnerOffDays,
     this.lastNudgeMs,
     this.lastNudgeBy,
   });
 
   bool isCreatorDoneToday(String today) => creatorLastDay == today;
   bool isPartnerDoneToday(String today) => partnerLastDay == today;
+
+  bool isCreatorOffToday(String today, String currentMonth) =>
+      monthKey == currentMonth && creatorOffDays.contains(today);
+
+  bool isPartnerOffToday(String today, String currentMonth) =>
+      monthKey == currentMonth && partnerOffDays.contains(today);
+
+  int creatorOffDaysUsed(String currentMonth) =>
+      monthKey == currentMonth ? creatorOffDays.length : 0;
+
+  int partnerOffDaysUsed(String currentMonth) =>
+      monthKey == currentMonth ? partnerOffDays.length : 0;
+
+  int creatorOffDaysLeft(String currentMonth) =>
+      (maxOffDaysPerMonth - creatorOffDaysUsed(currentMonth)).clamp(0, maxOffDaysPerMonth);
+
+  int partnerOffDaysLeft(String currentMonth) =>
+      (maxOffDaysPerMonth - partnerOffDaysUsed(currentMonth)).clamp(0, maxOffDaysPerMonth);
 
   int creatorCountThisWeek(String currentWeek) =>
       weekKey == currentWeek ? creatorWeekDays.length : 0;
@@ -55,6 +85,8 @@ class SharedStreakData {
     final cDays = (map['creatorWeekDays'] as List?)?.cast<String>() ?? [];
     final pDays = (map['partnerWeekDays'] as List?)?.cast<String>() ?? [];
     final wDays = (map['scheduleWeekdays'] as List?)?.cast<int>() ?? const [];
+    final cOff = (map['creatorOffDays'] as List?)?.cast<String>() ?? [];
+    final pOff = (map['partnerOffDays'] as List?)?.cast<String>() ?? [];
     return SharedStreakData(
       code: code,
       title: (map['title'] ?? 'Ortak Seri') as String,
@@ -63,6 +95,8 @@ class SharedStreakData {
       daysPerWeek: (map['daysPerWeek'] ?? 7) as int,
       scheduleWeekdays: wDays,
       interval: (map['interval'] ?? 'daily') as String,
+      focusMinutes: (map['focusMinutes'] ?? 0) as int,
+      focusBreakMinutes: (map['focusBreakMinutes'] ?? 0) as int,
       creatorName: (map['creatorName'] ?? 'Ben') as String,
       partnerName: map['partnerName'] as String?,
       streakCount: (map['streakCount'] ?? 0) as int,
@@ -71,6 +105,9 @@ class SharedStreakData {
       creatorWeekDays: cDays,
       partnerWeekDays: pDays,
       weekKey: (map['weekKey'] ?? '') as String,
+      monthKey: (map['monthKey'] ?? '') as String,
+      creatorOffDays: cOff,
+      partnerOffDays: pOff,
       lastNudgeMs: map['lastNudgeMs'] as int?,
       lastNudgeBy: map['lastNudgeBy'] as String?,
     );
@@ -95,6 +132,11 @@ class SharedStreakService {
     final d = date ?? DateTime.now();
     final monday = d.subtract(Duration(days: d.weekday - 1));
     return todayKey(monday);
+  }
+
+  static String currentMonthKey([DateTime? date]) {
+    final d = date ?? DateTime.now();
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}';
   }
 
   static String _generateCode() {
@@ -136,6 +178,8 @@ class SharedStreakService {
     int daysPerWeek = 7,
     List<int> scheduleWeekdays = const [],
     String interval = 'daily',
+    int focusMinutes = 0,
+    int focusBreakMinutes = 0,
   }) async {
     final code = _generateCode();
     final cleanName = myName.trim();
@@ -146,6 +190,8 @@ class SharedStreakService {
       'daysPerWeek': daysPerWeek.clamp(1, 7),
       'scheduleWeekdays': scheduleWeekdays,
       'interval': interval,
+      'focusMinutes': focusMinutes,
+      'focusBreakMinutes': focusBreakMinutes,
       'creatorName': cleanName,
       'partnerName': null,
       'streakCount': 0,
@@ -154,6 +200,9 @@ class SharedStreakService {
       'weekKey': currentWeekKey(),
       'creatorWeekDays': <String>[],
       'partnerWeekDays': <String>[],
+      'monthKey': currentMonthKey(),
+      'creatorOffDays': <String>[],
+      'partnerOffDays': <String>[],
       'lastNudgeMs': null,
       'lastNudgeBy': null,
       'createdAt': FieldValue.serverTimestamp(),
@@ -177,6 +226,30 @@ class SharedStreakService {
     await ref.update({'partnerName': cleanName});
     await _saveSession(code: cleanCode, role: 'partner', name: cleanName);
     return true;
+  }
+
+  static Future<void> updateMyName({
+    required String code,
+    required bool asCreator,
+    required String newName,
+  }) async {
+    final clean = newName.trim();
+    if (clean.isEmpty) return;
+    await _db.collection(_collection).doc(code).update({
+      asCreator ? 'creatorName' : 'partnerName': clean,
+    });
+    await LocalStore.writeSetting('sharedStreakName', clean);
+  }
+
+  static Future<void> updatePartnerName({
+    required String code,
+    required String newPartnerName,
+  }) async {
+    final clean = newPartnerName.trim();
+    if (clean.isEmpty) return;
+    await _db.collection(_collection).doc(code).update({
+      'partnerName': clean,
+    });
   }
 
   static Future<void> markTodayDone({
@@ -243,6 +316,51 @@ class SharedStreakService {
         'streakCount': currentStreak,
       });
     });
+  }
+
+  /// Ayda en fazla 4 Off Day hakkı kullanarak bugünü seri bozulmadan pas geçer.
+  static Future<bool> useOffDayToday({
+    required String code,
+    required bool asCreator,
+  }) async {
+    final ref = _db.collection(_collection).doc(code);
+    final today = todayKey();
+    final thisMonth = currentMonthKey();
+
+    bool used = false;
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final data = snap.data()!;
+
+      final String savedMonth = (data['monthKey'] ?? '') as String;
+      final cOff = savedMonth == thisMonth
+          ? List<String>.from((data['creatorOffDays'] as List?) ?? [])
+          : <String>[];
+      final pOff = savedMonth == thisMonth
+          ? List<String>.from((data['partnerOffDays'] as List?) ?? [])
+          : <String>[];
+
+      final myOff = asCreator ? cOff : pOff;
+      if (myOff.contains(today)) {
+        used = true;
+        return;
+      }
+      if (myOff.length >= SharedStreakData.maxOffDaysPerMonth) {
+        used = false;
+        return;
+      }
+
+      myOff.add(today);
+      tx.update(ref, {
+        'monthKey': thisMonth,
+        'creatorOffDays': cOff,
+        'partnerOffDays': pOff,
+        asCreator ? 'creatorLastDay' : 'partnerLastDay': today,
+      });
+      used = true;
+    });
+    return used;
   }
 
   static Future<bool> sendNudge({

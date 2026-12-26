@@ -22,6 +22,7 @@ import 'package:streak/core/utils/responsive.dart';
 import 'package:streak/core/utils/share_origin.dart';
 import 'package:streak/core/widgets/app_confirm_dialog.dart';
 import 'package:streak/core/widgets/app_empty_state.dart';
+import 'package:streak/features/habits/widgets/shared_streak_banner.dart';
 import 'package:streak/core/express/express_button.dart';
 import 'package:streak/core/widgets/celebration_overlay.dart';
 import 'package:streak/features/habits/data/category.dart';
@@ -895,12 +896,17 @@ class _HomePageState extends State<HomePage> with ShortcutHost {
                       ),
                     )
                   : null;
-              final headed = strip == null
-                  ? header
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [strip, header],
-                    );
+              final headed = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: SharedStreakBanner(),
+                  ),
+                  if (strip != null) strip,
+                  header,
+                ],
+              );
 
               final ValueChanged<Habit>? swipe = settings.swipeCards
                   ? (habit) => _toggle(habit, today)
@@ -1434,16 +1440,26 @@ class _EmptyState extends StatelessWidget {
       icon: LucideIcons.sprout,
       title: context.l10n.empty_title,
       message: context.l10n.empty_body,
-      action: FilledButton.icon(
-        onPressed: _openNewHabit,
-        icon: const Icon(LucideIcons.plus, size: 18),
-        label: Text(context.l10n.add_habit),
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+      action: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FilledButton.icon(
+            onPressed: _openNewHabit,
+            icon: const Icon(LucideIcons.plus, size: 18),
+            label: Text(context.l10n.add_habit),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
           ),
-        ),
+          const SizedBox(height: 16),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: SharedStreakBanner(),
+          ),
+        ],
       ),
     );
   }

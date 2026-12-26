@@ -444,6 +444,8 @@ class _HabitFormPageState extends State<HabitFormPage> with ShortcutHost {
         'daysPerWeek': interval == HabitInterval.weekdays && _scheduleWeekdays.isNotEmpty
             ? _scheduleWeekdays.length
             : (interval == HabitInterval.weekly ? frequency.clamp(1, 7) : 7),
+        'focusMinutes': _focusMinutes,
+        'focusBreakMinutes': _pomodoro ? _breakMinutes : 0,
         'scheduleWeekdays': interval == HabitInterval.weekdays
             ? List<int>.from(_scheduleWeekdays)
             : <int>[],
