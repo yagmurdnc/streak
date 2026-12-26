@@ -1,7 +1,30 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:streak/core/database/local_store.dart';
+
+class SharedStreakMembership {
+  final String code;
+  final bool isCreator;
+
+  const SharedStreakMembership({
+    required this.code,
+    required this.isCreator,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'role': isCreator ? 'creator' : 'partner',
+      };
+
+  factory SharedStreakMembership.fromJson(Map<String, dynamic> map) {
+    return SharedStreakMembership(
+      code: (map['code'] ?? '') as String,
+      isCreator: (map['role'] ?? '') == 'creator',
+    );
+  }
+}
 
 class SharedStreakData {
   final String code;
@@ -80,16 +103,21 @@ class SharedStreakData {
       monthKey == currentMonth ? partnerOffDays.length : 0;
 
   int creatorOffDaysLeft(String currentMonth) =>
-      (maxOffDaysPerMonth - creatorOffDaysUsed(currentMonth)).clamp(0, maxOffDaysPerMonth);
+      (maxOffDaysPerMonth - creatorOffDaysUsed(currentMonth))
+          .clamp(0, maxOffDaysPerMonth);
 
   int partnerOffDaysLeft(String currentMonth) =>
-      (maxOffDaysPerMonth - partnerOffDaysUsed(currentMonth)).clamp(0, maxOffDaysPerMonth);
+      (maxOffDaysPerMonth - partnerOffDaysUsed(currentMonth))
+          .clamp(0, maxOffDaysPerMonth);
+
+  int creatorTodaySec(String today) =>
+      focusDayKey == today ? creatorFocusSecondsToday : 0;
+
+  int partnerTodaySec(String today) =>
+      focusDayKey == today ? partnerFocusSecondsToday : 0;
 
   int creatorCountThisWeek(String currentWeek) =>
       weekKey == currentWeek ? creatorWeekDays.length : 0;
-
-  int creatorTodaySec(String today) => focusDayKey == today ? creatorFocusSecondsToday : 0;
-  int partnerTodaySec(String today) => focusDayKey == today ? partnerFocusSecondsToday : 0;
 
   int partnerCountThisWeek(String currentWeek) =>
       weekKey == currentWeek ? partnerWeekDays.length : 0;
@@ -135,6 +163,7 @@ class SharedStreakData {
 class SharedStreakService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static const _collection = 'shared_streaks';
+  static const _roomsKey = 'sharedStreakRooms';
 
   static String todayKey([DateTime? date]) {
     final d = date ?? DateTime.now();
@@ -163,29 +192,87 @@ class SharedStreakService {
     return List.generate(6, (_) => chars[rand.nextInt(chars.length)]).join();
   }
 
-  static String? get savedCode {
-    final code = LocalStore.setting('sharedStreakCode', '');
-    return code.isNotEmpty ? code : null;
+  /// Kayıtlı tüm ortak odaları döndürür (eski tek oda verisi varsa onu da korur).
+  static List<SharedStreakMembership> get savedRooms {
+    final raw = LocalStore.setting(_roomsKey, '');
+    final rooms = <SharedStreakMembership>[];
+    if (raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw) as List;
+        for (final item in decoded) {
+          final m = SharedStreakMembership.fromJson(
+            Map<String, dynamic>.from(item as Map),
+          );
+          if (m.code.isNotEmpty) rooms.add(m);
+        }
+      } catch (_) {}
+    }
+
+    // Geriye dönük uyumluluk: eski tek oda kaydı listede yoksa ekle
+    final legacyCode = LocalStore.setting('sharedStreakCode', '');
+    if (legacyCode.isNotEmpty && !rooms.any((r) => r.code == legacyCode)) {
+      final legacyCreator =
+          LocalStore.setting('sharedStreakRole', '') == 'creator';
+      rooms.add(
+        SharedStreakMembership(code: legacyCode, isCreator: legacyCreator),
+      );
+    }
+    return rooms;
   }
 
-  static bool get isCreator =>
-      LocalStore.setting('sharedStreakRole', '') == 'creator';
+  static String? get savedCode {
+    final rooms = savedRooms;
+    return rooms.isNotEmpty ? rooms.first.code : null;
+  }
+
+  static bool get isCreator {
+    final rooms = savedRooms;
+    return rooms.isNotEmpty ? rooms.first.isCreator : false;
+  }
+
+  static bool isCreatorFor(String code) {
+    final match = savedRooms.where((r) => r.code == code);
+    if (match.isNotEmpty) return match.first.isCreator;
+    return LocalStore.setting('sharedStreakRole', '') == 'creator';
+  }
 
   static String get savedName => LocalStore.setting('sharedStreakName', '');
+
+  static Future<void> _writeRooms(List<SharedStreakMembership> rooms) async {
+    final encoded = jsonEncode(rooms.map((e) => e.toJson()).toList());
+    await LocalStore.writeSetting(_roomsKey, encoded);
+    if (rooms.isNotEmpty) {
+      await LocalStore.writeSetting('sharedStreakCode', rooms.last.code);
+      await LocalStore.writeSetting(
+        'sharedStreakRole',
+        rooms.last.isCreator ? 'creator' : 'partner',
+      );
+    } else {
+      await LocalStore.writeSetting('sharedStreakCode', '');
+      await LocalStore.writeSetting('sharedStreakRole', '');
+    }
+  }
 
   static Future<void> _saveSession({
     required String code,
     required String role,
     required String name,
   }) async {
-    await LocalStore.writeSetting('sharedStreakCode', code);
-    await LocalStore.writeSetting('sharedStreakRole', role);
+    final rooms = List<SharedStreakMembership>.from(savedRooms);
+    rooms.removeWhere((r) => r.code == code);
+    rooms.add(SharedStreakMembership(code: code, isCreator: role == 'creator'));
+    await _writeRooms(rooms);
     await LocalStore.writeSetting('sharedStreakName', name);
   }
 
-  static Future<void> leaveRoom() async {
-    await LocalStore.writeSetting('sharedStreakCode', '');
-    await LocalStore.writeSetting('sharedStreakRole', '');
+  static Future<void> leaveRoom([String? code]) async {
+    final rooms = List<SharedStreakMembership>.from(savedRooms);
+    if (code == null) {
+      rooms.clear();
+    } else {
+      rooms.removeWhere((r) => r.code == code);
+    }
+    await _writeRooms(rooms);
   }
 
   static Future<String> createRoom({
@@ -249,6 +336,27 @@ class SharedStreakService {
     await ref.update({'partnerName': cleanName});
     await _saveSession(code: cleanCode, role: 'partner', name: cleanName);
     return true;
+  }
+
+  static Future<void> updateRoom({
+    required String code,
+    required String title,
+    required int colorValue,
+    required int daysPerWeek,
+    required List<int> scheduleWeekdays,
+    required String interval,
+    required int focusMinutes,
+    required int focusBreakMinutes,
+  }) async {
+    await _db.collection(_collection).doc(code).update({
+      'title': title.trim(),
+      'colorValue': colorValue,
+      'daysPerWeek': daysPerWeek.clamp(1, 7),
+      'scheduleWeekdays': scheduleWeekdays,
+      'interval': interval,
+      'focusMinutes': focusMinutes,
+      'focusBreakMinutes': focusBreakMinutes,
+    });
   }
 
   static Future<void> updateMyName({
@@ -341,7 +449,6 @@ class SharedStreakService {
     });
   }
 
-  /// Ayda en fazla 4 Off Day hakkı kullanarak bugünü seri bozulmadan pas geçer.
   static Future<bool> useOffDayToday({
     required String code,
     required bool asCreator,
@@ -401,8 +508,12 @@ class SharedStreakService {
       final data = snap.data()!;
       final savedDay = (data['focusDayKey'] ?? '') as String;
 
-      int cToday = savedDay == today ? ((data['creatorFocusSecondsToday'] ?? 0) as int) : 0;
-      int pToday = savedDay == today ? ((data['partnerFocusSecondsToday'] ?? 0) as int) : 0;
+      int cToday = savedDay == today
+          ? ((data['creatorFocusSecondsToday'] ?? 0) as int)
+          : 0;
+      int pToday = savedDay == today
+          ? ((data['partnerFocusSecondsToday'] ?? 0) as int)
+          : 0;
       int cTotal = (data['creatorFocusSecondsTotal'] ?? 0) as int;
       int pTotal = (data['partnerFocusSecondsTotal'] ?? 0) as int;
 
